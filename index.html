@@ -324,6 +324,18 @@
         </a>
         <a href="#explainer" class="btn-hero-ghost" id="hero-watch"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>See how it works</a>
       </div>
+      <style>
+        html{ scroll-behavior:smooth; }
+        @media (prefers-reduced-motion:reduce){ html{ scroll-behavior:auto; } }
+        .h2-see{ display:inline-flex; align-items:center; gap:8px; margin-top:18px; padding:6px 2px; color:var(--purple,#5B32A5); font:600 15px/1 'Inter',system-ui,sans-serif; text-decoration:none; }
+        .h2-see svg{ width:18px; height:18px; flex:none; animation:h2Bob 1.8s ease-in-out infinite; }
+        .h2-see:hover{ text-decoration:underline; }
+        .h2-see:focus-visible{ outline:3px solid #7FFFD4; outline-offset:3px; border-radius:6px; }
+        @keyframes h2Bob{ 0%,100%{ transform:translateY(0); } 50%{ transform:translateY(3px); } }
+        @media (prefers-reduced-motion:reduce){ .h2-see svg{ animation:none; } }
+        #recent-messages{ scroll-margin-top:16px; }
+      </style>
+      <a href="#recent-messages" class="h2-see" id="see-messages">See messages <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="19 12 12 19 5 12"></polyline></svg></a>
     </div>
 
     <div class="h2-visual" aria-hidden="true">
@@ -802,7 +814,7 @@ window.addEventListener('load', async function () {
     <p class="thought-note">Free and anonymous. Already a member? <a href="auth.html?mode=login" id="th-login">Log in</a></p>
   </section>
 
-  <div class="feed-header">
+  <div class="feed-header" id="recent-messages">
     <h2>Recent Messages</h2>
     <p>Words left unsaid, waiting to be found.</p>
   </div>
@@ -837,6 +849,20 @@ window.addEventListener('load', async function () {
     <button class="scroll-arrow right" onclick="scrollFilters(1)">›</button>
   </div>
   
+  <!-- New messages pill -->
+  <style>
+    .np-wrap{ position:sticky; top:12px; z-index:30; height:0; text-align:center; pointer-events:none; }
+    .np-pill{ pointer-events:auto; display:none; align-items:center; gap:8px; margin-top:-4px; padding:10px 20px; border:0; border-radius:999px;
+      background:var(--purple,#5B32A5); color:#fff; font:600 14px/1 'Inter',system-ui,sans-serif; cursor:pointer;
+      box-shadow:0 8px 24px rgba(91,50,165,.35); animation:npIn .3s ease both; }
+    .np-pill.show{ display:inline-flex; }
+    .np-pill:hover{ background:var(--purple-hover,#4a2790); }
+    .np-pill:focus-visible{ outline:3px solid #7FFFD4; outline-offset:2px; }
+    @keyframes npIn{ from{ opacity:0; transform:translateY(-8px); } to{ opacity:1; transform:none; } }
+    @media (prefers-reduced-motion:reduce){ .np-pill{ animation:none; } }
+  </style>
+  <div class="np-wrap"><button type="button" class="np-pill" id="new-posts-pill" aria-live="polite"></button></div>
+
   <!-- Messages load here -->
   <div class="feed-list" id="message-feed">
     <div class="feed-card skel-card" aria-hidden="true">
@@ -1027,6 +1053,37 @@ window.addEventListener('load', async function () {
     if (tag) setSearch(tag.dataset.q);
   });
 
+  // ---- "New messages" pill ----
+  let newestSeen = null, myUid = null, checkingNew = false;
+  function hideNewPill() { const b = document.getElementById('new-posts-pill'); if (b) b.classList.remove('show'); }
+  async function checkNewPosts() {
+    if (checkingNew || !newestSeen || document.hidden) return;
+    checkingNew = true;
+    try {
+      let q = supabaseClient.from('posts').select('id', { count: 'exact', head: true })
+        .neq('status', 'hidden').gt('created_at', newestSeen);
+      if (myUid) q = q.neq('user_id', myUid);
+      const { count, error } = await q;
+      const b = document.getElementById('new-posts-pill');
+      if (!error && count > 0 && b) {
+        b.textContent = '\u2191 ' + (count > 50 ? '50+' : count) + (count === 1 ? ' new message' : ' new messages');
+        b.classList.add('show');
+      }
+    } catch (e) {}
+    checkingNew = false;
+  }
+  (function () {
+    const b = document.getElementById('new-posts-pill');
+    if (b) b.addEventListener('click', async function () {
+      hideNewPill();
+      await loadMessages();
+      const top = document.querySelector('.feed-header');
+      if (top) top.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  })();
+  setInterval(checkNewPosts, 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkNewPosts(); });
+
   // 1. SIMPLIFIED FETCH: Removed the profiles join to ensure the wall loads
   async function loadMessages() {
     const feedContainer = document.getElementById('message-feed');
@@ -1042,6 +1099,9 @@ window.addEventListener('load', async function () {
       feedContainer.innerHTML = `<p style="text-align:center; color:red;">Error: ${esc(error.message)}</p>`;
       return;
     }
+
+    newestSeen = posts.length ? posts[0].created_at : new Date().toISOString();
+    hideNewPill();
 
     if (posts.length === 0) {
       feedContainer.innerHTML = `<div class="empty-card">${ART_PINBOARD}<h3>The wall is quiet</h3><p>Be the first to say something you never got to say.</p><button class="empty-btn" onclick="goWrite()">Write a message</button></div>`;
@@ -1071,6 +1131,7 @@ window.addEventListener('load', async function () {
     // 6. Load "Me too" counts and which ones the current user has pressed
     const { data: { session } } = await supabaseClient.auth.getSession();
     const myId = session ? session.user.id : null;
+    myUid = myId;
     loggedIn = !!session;
     if (!loggedIn) document.getElementById('search-input').placeholder = 'Log in to search by place, school, interest or word';
 
