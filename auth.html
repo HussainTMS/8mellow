@@ -59,10 +59,6 @@
         <label>Email address</label>
         <input type="email" id="signup-email" placeholder="you@example.com" required>
       </div>
-      <div class="form-group">
-        <label>Display Name (optional)</label>
-        <input type="text" id="signup-name" placeholder="e.g. MellowSoul">
-      </div>
       <div class="checkbox-group">
         <input type="checkbox" id="age-check" required>
         <label for="age-check">I confirm that I am 18 years or older.</label>
@@ -197,7 +193,8 @@
   function handleSignup(e) {
     e.preventDefault();
     const email = document.getElementById('signup-email').value.trim().toLowerCase();
-    const name = document.getElementById('signup-name').value.trim().slice(0, 40);
+    const nameEl = document.getElementById('signup-name');
+    const name = nameEl ? nameEl.value.trim().slice(0, 40) : '';
     requestLink(email, true, name, e.target.querySelector('button[type="submit"]'));
   }
 
