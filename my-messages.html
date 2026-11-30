@@ -81,6 +81,22 @@
   .action-btn:hover { border-color: var(--purple); color: var(--purple); }
   .action-btn.danger:hover { border-color: var(--danger); color: var(--danger); background: #FFF5F5;}
   
+
+  /* Edit message */
+  .edited-tag { font-size: 12px; color: var(--muted); font-style: italic; }
+  .edit-box { margin-bottom: 20px; }
+  .edit-box textarea {
+    width: 100%; min-height: 130px; resize: vertical; padding: 14px 16px; font: inherit; font-size: 16px; line-height: 1.6;
+    border: 1.5px solid var(--purple); border-radius: 14px; background: white; color: var(--ink); outline: none;
+  }
+  .edit-box textarea:focus { box-shadow: 0 0 0 3px rgba(91,50,165,0.15); }
+  .edit-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+  .edit-count { font-size: 12px; color: var(--muted); }
+  .edit-error { display: none; margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: #FFF5F5; color: var(--danger); font-size: 14px; }
+  .action-btn.primary { background: var(--purple); border-color: var(--purple); color: white; }
+  .action-btn.primary:hover { background: var(--purple-hover); color: white; }
+  .action-btn:disabled { opacity: .6; cursor: default; }
+
   /* Empty states */
   .empty-card{ text-align:center; padding:48px 20px; }
   .empty-card svg{ width:170px; height:auto; margin-bottom:20px; animation:floaty 5s ease-in-out infinite; }
@@ -180,6 +196,9 @@
       return;
     }
 
+    window.myPosts = {};
+    posts.forEach(p => { window.myPosts[String(p.id)] = p; });
+
     // Count the "Me too" presses for each of my posts
     const { data: counts } = await supabaseClient.rpc('like_counts', { ids: posts.map(p => String(p.id)) });
     const likeCounts = {};
@@ -192,11 +211,13 @@
           <div class="card-meta">
             <span class="category-badge">${esc(post.category)}</span>
             <span>${timeAgo(post.created_at)}</span>
+            ${post.edited_at ? '<span class="edited-tag">edited</span>' : ''}
           </div>
           <span class="status-badge status-${post.status || 'public'}">${post.status || 'public'}</span>
         </div>
         
-        <p class="card-text">${esc(post.content)}</p>
+        <p class="card-text" id="text-${post.id}">${esc(post.content)}</p>
+        <div id="edit-${post.id}"></div>
 
         <div class="card-footer">
                  <div class="card-stats">
@@ -204,6 +225,7 @@
          <div>💬 ${post.threads ? post.threads.length : 0} ${post.threads && post.threads.length === 1 ? 'reply' : 'replies'}</div>
        </div>
           <div class="card-actions">
+            <button onclick="startEdit('${post.id}')" class="action-btn" id="editbtn-${post.id}">Edit</button>
             <button onclick="toggleStatus('${post.id}', '${post.status || 'public'}')" class="action-btn">
               ${post.status === 'hidden' ? 'Make Public' : 'Hide'}
             </button>
@@ -212,6 +234,74 @@
         </div>
       </div>
     `).join('');
+  }
+
+
+  // ---- Edit a message ----
+  function startEdit(id) {
+    const post = window.myPosts && window.myPosts[String(id)];
+    if (!post) return;
+    const holder = document.getElementById('edit-' + id);
+    if (holder.firstChild) return; // already editing
+    document.getElementById('text-' + id).style.display = 'none';
+    document.getElementById('editbtn-' + id).style.display = 'none';
+    holder.innerHTML = `
+      <div class="edit-box">
+        <textarea id="ta-${id}" maxlength="2000" aria-label="Edit your message"></textarea>
+        <div class="edit-error" id="err-${id}" role="alert"></div>
+        <div class="edit-row">
+          <span class="edit-count" id="cnt-${id}"></span>
+          <div class="card-actions">
+            <button class="action-btn" onclick="cancelEdit('${id}')">Cancel</button>
+            <button class="action-btn primary" id="save-${id}" onclick="saveEdit('${id}')">Save</button>
+          </div>
+        </div>
+      </div>`;
+    const ta = document.getElementById('ta-' + id);
+    ta.value = post.content || '';
+    const upd = () => { document.getElementById('cnt-' + id).textContent = ta.value.length + ' / 2000'; };
+    ta.addEventListener('input', upd); upd();
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+
+  function cancelEdit(id) {
+    document.getElementById('edit-' + id).innerHTML = '';
+    document.getElementById('text-' + id).style.display = '';
+    document.getElementById('editbtn-' + id).style.display = '';
+  }
+
+  async function saveEdit(id) {
+    const post = window.myPosts[String(id)];
+    const ta = document.getElementById('ta-' + id);
+    const errBox = document.getElementById('err-' + id);
+    const btn = document.getElementById('save-' + id);
+    const text = ta.value.trim();
+    errBox.style.display = 'none';
+
+    if (text.length < 1) { errBox.textContent = 'Your message cannot be empty. You can delete it instead.'; errBox.style.display = 'block'; return; }
+    if (text === (post.content || '').trim()) { cancelEdit(id); return; }
+
+    btn.disabled = true; btn.textContent = 'Saving...';
+    const { error } = await supabaseClient
+      .from('posts')
+      .update({ content: text })
+      .eq('id', id)
+      .eq('user_id', currentUser.id);
+
+    if (error) {
+      let msg;
+      if (error.message.includes('contact_details')) {
+        msg = 'Please remove any email addresses, phone numbers, links or @handles so your message stays anonymous.';
+      } else if (error.message.includes('blocked_term')) {
+        msg = 'Your message includes language we do not allow on 8mellow. Please reword it and try again.';
+      } else {
+        msg = 'Sorry, we could not save your changes. Please try again.';
+      }
+      errBox.textContent = msg; errBox.style.display = 'block';
+      btn.disabled = false; btn.textContent = 'Save';
+      return;
+    }
+    loadMyMessages();
   }
 
   // Function to Hide/Show a post
