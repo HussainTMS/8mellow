@@ -248,24 +248,24 @@
     renderChatList(authorContainer, chatsFromMyMessages, true);
     renderChatList(replierContainer, chatsIStarted, false);
   }
+  // Hides a chat for me. The database also forgets my old messages, and removes the whole chat once both people have deleted it.
+  async function hideChatForMe(threadId, iAmAuthor) {
+    const r = await supabaseClient.rpc('hide_chat_for_me', { p_thread: threadId });
+    if (!r.error) return true;
+    const column = iAmAuthor ? 'deleted_by_author' : 'deleted_by_replier';   // older database: fall back
+    const { data, error } = await supabaseClient.from('threads').update({ [column]: true }).eq('id', threadId).select('id');
+    return !error && !!data && data.length > 0;
+  }
+
   // "Delete for me": hides the chat from MY inbox only. The other person keeps their copy.
   async function deleteChat(event, threadId, isAuthorView) {
     event.preventDefault();
     event.stopPropagation();
 
-    if (!confirm('Delete this conversation?\n\nIt will be removed from your inbox. The other person keeps their copy.')) return;
+    if (!confirm('Delete this conversation?\n\nIt will be removed from your inbox and you will not see the old messages again. The other person keeps their copy until they delete it too.')) return;
 
-    const column = isAuthorView ? 'deleted_by_author' : 'deleted_by_replier';
-    const { data, error } = await supabaseClient
-      .from('threads')
-      .update({ [column]: true })
-      .eq('id', threadId)
-      .select('id');
-
-    if (error || !data || data.length === 0) {
-      alert('Could not delete this conversation' + (error ? ': ' + error.message : '.'));
-      return;
-    }
+    const ok = await hideChatForMe(threadId, isAuthorView);
+    if (!ok) { alert('Could not delete this conversation. Please try again.'); return; }
     loadInbox();
   }
 

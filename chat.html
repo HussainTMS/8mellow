@@ -185,25 +185,25 @@
     }
   }
 
+  // Hides a chat for me. The database also forgets my old messages, and removes the whole chat once both people have deleted it.
+  async function hideChatForMe(threadId, iAmAuthor) {
+    const r = await supabaseClient.rpc('hide_chat_for_me', { p_thread: threadId });
+    if (!r.error) return true;
+    const column = iAmAuthor ? 'deleted_by_author' : 'deleted_by_replier';   // older database: fall back
+    const { data, error } = await supabaseClient.from('threads').update({ [column]: true }).eq('id', threadId).select('id');
+    return !error && !!data && data.length > 0;
+  }
+
   // "Delete for me": removes this chat from MY inbox only. The other person keeps their copy.
   async function deleteChat() {
     document.getElementById('dropdown-menu').classList.remove('show');
-    if (!confirm('Delete this conversation?\n\nIt will be removed from your inbox. The other person keeps their copy.')) return;
+    if (!confirm('Delete this conversation?\n\nIt will be removed from your inbox and you will not see the old messages again. The other person keeps their copy until they delete it too.')) return;
 
     const { data: thread } = await supabaseClient.from('threads').select('author_id').eq('id', currentThreadId).single();
     if (!thread) { alert('Could not find this conversation.'); return; }
 
-    const column = thread.author_id === currentUser.id ? 'deleted_by_author' : 'deleted_by_replier';
-    const { data, error } = await supabaseClient
-      .from('threads')
-      .update({ [column]: true })
-      .eq('id', currentThreadId)
-      .select('id');
-
-    if (error || !data || data.length === 0) {
-      alert('Could not delete this conversation' + (error ? ': ' + error.message : '.'));
-      return;
-    }
+    const ok = await hideChatForMe(currentThreadId, thread.author_id === currentUser.id);
+    if (!ok) { alert('Could not delete this conversation. Please try again.'); return; }
     window.location.href = 'inbox.html';
   }
 
@@ -241,8 +241,7 @@
 
     if (alsoBlock) {
       await supabaseClient.from('blocks').insert([{ blocker_id: currentUser.id, blocked_id: otherUserId }]);
-      const column = thread.author_id === currentUser.id ? 'deleted_by_author' : 'deleted_by_replier';
-      await supabaseClient.from('threads').update({ [column]: true }).eq('id', currentThreadId);
+      await hideChatForMe(currentThreadId, thread.author_id === currentUser.id);
     }
     closeReport();
     alert('Thank you. Your report has been sent to the safety team.' + (alsoBlock ? '\n\nYou can unblock this person anytime in Settings, under Blocked users.' : ''));
@@ -353,6 +352,19 @@
          postContext.textContent = 'The original message was deleted';
        }
     }
+  }
+
+  // If I had deleted this chat earlier and now write again, it should be back in my inbox
+  let inboxRestored = false;
+  async function showChatInMyInbox() {
+    if (inboxRestored) return;
+    inboxRestored = true;
+    try {
+      const { data: th } = await supabaseClient.from('threads').select('author_id').eq('id', currentThreadId).single();
+      if (!th) return;
+      const col = th.author_id === currentUser.id ? 'deleted_by_author' : 'deleted_by_replier';
+      await supabaseClient.from('threads').update({ [col]: false }).eq('id', currentThreadId);
+    } catch (e) {}
   }
 
   let editingId = null, lastSig = '';
@@ -478,6 +490,7 @@
     if (error) {
       alert('Error sending message: ' + error.message);
     } else {
+      await showChatInMyInbox();
       await refreshMessages(true);
       chatArea.scrollTop = chatArea.scrollHeight;
     }
