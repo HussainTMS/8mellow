@@ -68,6 +68,25 @@
   .rp-send{ background:var(--purple); color:white; }
   .rp-send:disabled{ opacity:.5; cursor:not-allowed; }
   .rp-err{ color:var(--danger); font-size:13px; min-height:18px; margin-bottom:6px; }
+  /* Edit / delete / seen */
+  .bubble .b-text{ white-space:pre-wrap; overflow-wrap:anywhere; }
+  .bubble.deleted{ font-style:italic; opacity:.75; }
+  .b-more{ position:absolute; left:-34px; top:50%; transform:translateY(-50%); width:28px; height:28px; border-radius:50%; border:0; background:transparent; color:var(--muted); font-size:20px; line-height:1; cursor:pointer; opacity:.75; }
+  .b-more:hover, .b-more:focus-visible{ background:var(--light-purple); color:var(--purple); opacity:1; }
+  .b-menu{ display:none; position:absolute; top:100%; right:0; margin-top:6px; background:white; border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.12); z-index:20; overflow:hidden; min-width:130px; }
+  .b-menu.show{ display:block; }
+  .b-menu button{ display:block; width:100%; padding:11px 18px; text-align:left; background:none; border:0; font:500 14px 'Inter',sans-serif; color:var(--ink); cursor:pointer; }
+  .b-menu button:hover{ background:#FAFAFA; }
+  .b-menu button.danger{ color:var(--danger); }
+  .bubble.editing{ width:min(92%,520px); max-width:92%; background:white; border:1.5px solid var(--purple); color:var(--ink); }
+  .b-edit{ width:100%; min-height:64px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; font:inherit; font-size:15px; resize:vertical; color:var(--ink); background:white; }
+  .b-edit:focus{ outline:2px solid var(--purple); outline-offset:1px; }
+  .b-edit-row{ display:flex; justify-content:flex-end; gap:8px; margin-top:8px; }
+  .b-edit-row button{ padding:8px 16px; border-radius:999px; font:600 13px 'Inter',sans-serif; cursor:pointer; border:1.5px solid var(--purple); }
+  .b-edit-row .b-cancel{ background:white; color:var(--purple); }
+  .b-edit-row .b-save{ background:var(--purple); color:white; }
+  .b-edit-row button:disabled{ opacity:.55; cursor:default; }
+  .b-err{ color:var(--danger); font-size:13px; margin-top:6px; }
 </style>
 </head>
 <body>
@@ -157,6 +176,7 @@
   }
 
   window.onclick = function(event) {
+    closeBubbleMenus();
     if (!event.target.matches('.options-btn') && !event.target.matches('.bottom-safety-link button')) {
       const dropdown = document.getElementById('dropdown-menu');
       if (dropdown.classList.contains('show')) {
@@ -280,11 +300,13 @@
 
     supabaseClient.channel('custom-all-channel')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `thread_id=eq.${currentThreadId}` }, payload => {
-        if (payload.new.sender_id !== currentUser.id) {
-          appendMessage(payload.new);
-        }
+        if (payload.new.sender_id !== currentUser.id) refreshMessages();
       })
       .subscribe();
+
+    // Also check every few seconds, so edits, deletes and "Seen" show up without reloading
+    setInterval(function () { if (!document.hidden) refreshMessages(); }, 8000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshMessages(); });
   }
 
   async function startOrLoadThread() {
@@ -333,27 +355,110 @@
     }
   }
 
-  async function loadMessages() {
+  let editingId = null, lastSig = '';
+  function sigOf(ms) { return ms.map(m => [m.id, (m.content || '').length, m.edited_at || '', m.deleted_at || '', m.read_at || ''].join(':')).join('|'); }
+
+  async function loadMessages() { await refreshMessages(true); }
+
+  // Reloads the conversation. Runs on open, after sending, and every few seconds while the chat is open.
+  async function refreshMessages(force) {
+    if (editingId && !force) return;
     const { data: messages, error } = await supabaseClient.from('messages').select('*').eq('thread_id', currentThreadId).order('created_at', { ascending: true });
     if (error) { console.error(error); return; }
-    
-    document.querySelectorAll('.bubble').forEach(el => el.remove());
-    messages.forEach(msg => appendMessage(msg));
+    const sig = sigOf(messages);
+    if (force || sig !== lastSig) {
+      const nearBottom = chatArea.scrollHeight - chatArea.scrollTop - chatArea.clientHeight < 140;
+      const first = lastSig === '';
+      lastSig = sig;
+      document.querySelectorAll('.bubble').forEach(el => el.remove());
+      messages.forEach(m => appendMessage(m));
+      if (first || nearBottom) chatArea.scrollTop = chatArea.scrollHeight;
+    }
+    // Tell the other person their messages were seen
+    if (!document.hidden && messages.some(m => m.sender_id !== currentUser.id && !m.read_at)) {
+      try { await supabaseClient.rpc('mark_thread_read', { p_thread: currentThreadId }); } catch (e) {}
+    }
+  }
+
+  function closeBubbleMenus(except) {
+    document.querySelectorAll('.b-menu.show').forEach(m => { if (m !== except) m.classList.remove('show'); });
   }
 
   function appendMessage(msg) {
     const isMe = msg.sender_id === currentUser.id;
+    const deleted = !!msg.deleted_at;
     const bubble = document.createElement('div');
-    bubble.className = `bubble ${isMe ? 'you' : 'them'}`;
-    
-    const formattedDate = timeAgo(msg.created_at);
+    bubble.className = 'bubble ' + (isMe ? 'you' : 'them') + (deleted ? ' deleted' : '');
+    bubble.dataset.id = msg.id;
 
-    bubble.innerHTML = `
-      ${esc(msg.content)}
-      <span class="bubble-time">${formattedDate}</span>
-    `;
+    const text = document.createElement('span');
+    text.className = 'b-text';
+    text.textContent = deleted ? 'This message was deleted' : (msg.content || '');
+    bubble.appendChild(text);
+
+    const meta = document.createElement('span');
+    meta.className = 'bubble-time';
+    let t = timeAgo(msg.created_at);
+    if (msg.edited_at && !deleted) t += ' \u00B7 edited';
+    if (isMe && !deleted) t += msg.read_at ? ' \u00B7 Seen' : ' \u00B7 Sent';
+    meta.textContent = t;
+    bubble.appendChild(meta);
+
+    if (isMe && !deleted) {
+      const more = document.createElement('button');
+      more.type = 'button'; more.className = 'b-more'; more.textContent = '\u22EF';
+      more.setAttribute('aria-label', 'Message options');
+      const menu = document.createElement('div');
+      menu.className = 'b-menu';
+      const eb = document.createElement('button'); eb.type = 'button'; eb.textContent = '\u270F\uFE0F Edit';
+      const db = document.createElement('button'); db.type = 'button'; db.textContent = '\uD83D\uDDD1\uFE0F Delete'; db.className = 'danger';
+      menu.appendChild(eb); menu.appendChild(db);
+      more.addEventListener('click', function (e) { e.stopPropagation(); closeBubbleMenus(menu); menu.classList.toggle('show'); });
+      eb.addEventListener('click', function () { closeBubbleMenus(); startEditMessage(msg, bubble); });
+      db.addEventListener('click', function () { closeBubbleMenus(); deleteMessage(msg); });
+      bubble.appendChild(more); bubble.appendChild(menu);
+    }
     chatArea.appendChild(bubble);
-    chatArea.scrollTop = chatArea.scrollHeight;
+  }
+
+  function messageError(error) {
+    const m = String((error && error.message) || '');
+    if (m.includes('locked_by_report')) return "This chat has been reported, so messages can't be changed or deleted right now.";
+    if (m.includes('already_deleted')) return 'This message was already deleted.';
+    return 'Sorry, that did not work. Please try again.';
+  }
+
+  function startEditMessage(msg, bubble) {
+    editingId = msg.id;
+    bubble.className = 'bubble you editing';
+    bubble.innerHTML = '';
+    const ta = document.createElement('textarea');
+    ta.className = 'b-edit'; ta.maxLength = 2000; ta.value = msg.content || '';
+    ta.setAttribute('aria-label', 'Edit your message');
+    const err = document.createElement('div'); err.className = 'b-err'; err.setAttribute('role', 'alert');
+    const row = document.createElement('div'); row.className = 'b-edit-row';
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'b-cancel'; cancel.textContent = 'Cancel';
+    const save = document.createElement('button'); save.type = 'button'; save.className = 'b-save'; save.textContent = 'Save';
+    row.appendChild(cancel); row.appendChild(save);
+    bubble.appendChild(ta); bubble.appendChild(err); bubble.appendChild(row);
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    cancel.addEventListener('click', function () { editingId = null; refreshMessages(true); });
+    save.addEventListener('click', async function () {
+      const text = ta.value.trim();
+      if (!text) { err.textContent = 'A message cannot be empty. You can delete it instead.'; return; }
+      if (text === (msg.content || '').trim()) { editingId = null; refreshMessages(true); return; }
+      save.disabled = true; save.textContent = 'Saving...'; err.textContent = '';
+      const { data, error } = await supabaseClient.from('messages').update({ content: text }).eq('id', msg.id).eq('sender_id', currentUser.id).select('id');
+      if (error || !data || !data.length) { err.textContent = messageError(error); save.disabled = false; save.textContent = 'Save'; return; }
+      editingId = null; await refreshMessages(true);
+    });
+  }
+
+  async function deleteMessage(msg) {
+    if (!confirm('Delete this message for both of you?\n\nIt will show as "This message was deleted".')) return;
+    const { data, error } = await supabaseClient.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', msg.id).eq('sender_id', currentUser.id).select('id');
+    if (error || !data || !data.length) { alert(messageError(error)); return; }
+    await refreshMessages(true);
   }
 
   document.getElementById('chat-form').addEventListener('submit', async (e) => {
@@ -373,7 +478,8 @@
     if (error) {
       alert('Error sending message: ' + error.message);
     } else {
-      appendMessage(data);
+      await refreshMessages(true);
+      chatArea.scrollTop = chatArea.scrollHeight;
     }
   });
   function timeAgo(dateString) {
