@@ -336,7 +336,7 @@
   </div>
 
   <h1>Write a message</h1>
-  <p class="subtitle">take your time</p>
+  <p class="subtitle">Open your heart and say it. Don't keep it buried.</p>
 
   <form onsubmit="event.preventDefault();">
     
@@ -565,6 +565,7 @@
         if (out.error || !res) { setPanel(note('The writing help is not available right now. You can still post your message as it is.')); }
         else if (res.crisis) { setPanel(note('It sounds like you may be carrying something very heavy. You do not have to do it alone.', '<p class="ai-note" style="margin-top:8px"><a href="safety.html" target="_blank" rel="noopener">Crisis &amp; Support</a> has people you can talk to right now.</p>')); }
         else if (res.limit) { setPanel(note('You have used today\'s writing help. It comes back tomorrow, and you can still post your message as it is.')); }
+        else if (res.unclear) { setPanel(note('I could not shape this one into drafts. Try adding a little more about what you want to say, or post it as it is.')); }
         else if (res.drafts && res.drafts.length) { showDrafts(res); }
         else { setPanel(note('Could not make suggestions this time. Please try again.')); }
       } catch (e) {
