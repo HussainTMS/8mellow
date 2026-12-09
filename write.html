@@ -317,6 +317,15 @@
   .consent-group input[type="checkbox"] { width:18px; height:18px; }
   .consent-group label { font-size:13px; line-height:1.4; }
   .btn-submit { padding:14px; font-size:17px; }
+  .secret-box { margin:8px 0 0; border:1px solid #E8DFF7; border-radius:12px; background:#FBF8FF; padding:0 12px; }
+  .secret-box summary { cursor:pointer; padding:9px 0; font-size:13.5px; font-weight:600; color:var(--purple); list-style:none; }
+  .secret-box summary::-webkit-details-marker { display:none; }
+  .secret-box summary span { font-weight:400; color:var(--muted); }
+  .secret-box[open] summary { border-bottom:1px solid #EFE7FA; margin-bottom:8px; }
+  .secret-box input { width:100%; box-sizing:border-box; margin:0 0 8px; padding:10px 12px; border:1.5px solid #D9CCF0; border-radius:10px; font:inherit; font-size:15px; background:#fff; }
+  .secret-box input:focus { outline:none; border-color:var(--purple); box-shadow:0 0 0 3px rgba(91,50,165,.15); }
+  .secret-help, .secret-hint { font-size:12.5px; line-height:1.45; color:var(--muted); margin:0 0 8px; }
+  .secret-hint { margin-bottom:10px; }
   @media(max-width:600px){
     body { padding:10px 8px; }
     .write-container { padding:18px 16px 12px; border-radius:18px; }
@@ -372,6 +381,14 @@
     </div>
     <div class="ai-panel" id="ai-panel" aria-live="polite" style="display:none"></div>
     <div class="post-error" id="post-error" role="alert"></div>
+
+    <details class="secret-box" id="secret-box">
+      <summary>&#128272; Add a secret question <span>(optional)</span></summary>
+      <p class="secret-help">Ask something only the right person would know. They must answer it before they can reply privately. No real names or contact details.</p>
+      <input type="text" id="secret-q" maxlength="120" placeholder="e.g. What was the name of our favourite caf&eacute;?" autocomplete="off">
+      <input type="text" id="secret-a" maxlength="60" placeholder="The answer (capitals and punctuation don't matter)" autocomplete="off">
+      <p class="secret-hint">Pick a short answer that is easy to type, like one or two words. People get 5 tries.</p>
+    </details>
 
     <!-- Safety Warning -->
     <div class="warning">
@@ -442,6 +459,23 @@
     const errorBox = document.getElementById('post-error');
     errorBox.style.display = 'none';
 
+    // Optional secret question: both boxes, or neither
+    const secretQ = document.getElementById('secret-q').value.trim();
+    const secretA = document.getElementById('secret-a').value.trim();
+    if ((secretQ && !secretA) || (!secretQ && secretA)) {
+      errorBox.textContent = 'To use a secret question, fill in both the question and its answer (or clear both).';
+      errorBox.style.display = 'block';
+      document.getElementById('secret-box').open = true;
+      errorBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (secretQ && secretQ.replace(/\s+/g, ' ').length < 5) {
+      errorBox.textContent = 'Please make the secret question a little longer (at least 5 characters).';
+      errorBox.style.display = 'block';
+      document.getElementById('secret-box').open = true;
+      return;
+    }
+
     const { data, error } = await supabaseClient
       .from('posts')
       .insert([{ 
@@ -468,6 +502,15 @@
     }
 
     clearDraft();
+    if (secretQ && secretA && data && data[0]) {
+      const { error: sErr } = await supabaseClient.rpc('set_post_secret', { p_post: String(data[0].id), p_question: secretQ, p_answer: secretA });
+      if (sErr) {
+        let why = 'The secret question could not be saved.';
+        if (String(sErr.message).includes('contact_details')) why = 'The secret question looked like it contained contact details, so it was not saved.';
+        else if (String(sErr.message).includes('answer_too_short')) why = 'The secret answer was too short, so it was not saved.';
+        alert('Your message was posted. ' + why + ' Anyone can reply to it for now.');
+      }
+    }
     const wasFlagged = data && data[0] && data[0].flagged;
     if (wasFlagged) {
       // Posted, but it may be a heavy message: offer support gently

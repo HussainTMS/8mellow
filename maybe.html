@@ -33,6 +33,22 @@
   .retry-btn{ margin-top:10px; padding:10px 18px; background:var(--purple); color:#fff; border:none; border-radius:999px; font-weight:600; font-family:inherit; cursor:pointer; }
   .skel{ height:84px; border-radius:14px; margin-bottom:12px; background:linear-gradient(90deg,#F5F0FA,#FBF8FE,#F5F0FA); background-size:200% 100%; animation:sh 1.4s infinite; }
   @keyframes sh{ 0%{background-position:200% 0} 100%{background-position:-200% 0} }
+  .watch-card{ background:#FBF8FF; border:1px solid #E8DFF7; border-radius:16px; padding:18px 18px 14px; margin-bottom:26px; }
+  .watch-card h2{ font-family:'Outfit',sans-serif; font-size:21px; color:var(--purple); margin-bottom:4px; }
+  .watch-card p.help{ font-size:14px; color:var(--muted); margin-bottom:12px; line-height:1.5; }
+  .watch-form{ display:flex; gap:8px; }
+  .watch-form input{ flex:1; min-width:0; padding:11px 14px; border:1.5px solid #D9CCF0; border-radius:12px; font:inherit; font-size:15px; background:#fff; }
+  .watch-form input:focus{ outline:none; border-color:var(--purple); box-shadow:0 0 0 3px rgba(91,50,165,.15); }
+  .watch-form button{ padding:0 20px; background:var(--purple); color:#fff; border:none; border-radius:12px; font:inherit; font-weight:600; cursor:pointer; }
+  .watch-form button:disabled{ opacity:.55; cursor:default; }
+  .chips{ display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .chip{ display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #D9CCF0; color:#3E2078; border-radius:999px; padding:5px 6px 5px 12px; font-size:14px; font-weight:600; }
+  .chip button{ background:#EFE7FA; border:none; color:#5B32A5; width:22px; height:22px; border-radius:50%; font-size:15px; line-height:1; cursor:pointer; }
+  .watch-note{ font-size:12.5px; color:#6B6B6B; margin-top:10px; }
+  .watch-err{ color:#B3261E; font-size:13.5px; margin-top:8px; min-height:0; }
+  .sec-title{ font-family:'Outfit',sans-serif; font-size:20px; color:var(--purple); margin:4px 0 10px; }
+  .match-card.watch{ background:#FFFBF1; }
+  .lock-tag{ display:inline-block; font-size:12px; font-weight:600; color:#7A5600; background:#FFF4D6; border-radius:999px; padding:2px 10px; margin-top:6px; }
   @media(max-width:600px){ body{ padding:16px 12px; } .wrap{ padding:28px 20px; } h1{ font-size:26px; } }
 </style>
 </head>
@@ -41,6 +57,19 @@
   <div class="header"><a class="logo" href="dashboard.html">8mellow</a><a class="back-btn" href="dashboard.html">&larr; Home</a></div>
   <h1>Maybe 4 you</h1>
   <p class="subtitle">Messages that may have been written for you, from people who share a place, a school or a word with you.</p>
+  <div class="watch-card">
+    <h2>Words I&rsquo;d recognize</h2>
+    <p class="help">Add a place, a nickname, an inside joke or a few initials. When someone posts a message that contains one of them, it shows up here. Only you can see your list.</p>
+    <form class="watch-form" id="watch-form" autocomplete="off">
+      <input type="text" id="watch-input" maxlength="40" placeholder="e.g. Oxford, our caf&eacute;, R. M." aria-label="Add a word you would recognize">
+      <button type="submit" id="watch-add">Add</button>
+    </form>
+    <div class="watch-err" id="watch-err" role="alert"></div>
+    <div class="chips" id="watch-chips"></div>
+    <p class="watch-note">Whole words only, up to 10. Capitals and punctuation don&rsquo;t matter, so &ldquo;R. M.&rdquo; and &ldquo;r m&rdquo; are the same.</p>
+  </div>
+  <div id="watch-results"></div>
+  <h3 class="sec-title" id="profile-title" style="display:none">From your profile</h3>
   <div id="suggested-list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
 </div>
 
@@ -144,6 +173,79 @@
 
   function loadMoreMatches() { displayedMatches += 10; renderMatches(); }
 
+  // ===== Words I'd recognize =====
+  const watchChips = document.getElementById('watch-chips');
+  const watchErr = document.getElementById('watch-err');
+  const watchResults = document.getElementById('watch-results');
+
+  async function loadWatchWords() {
+    const { data, error } = await supabaseClient.from('watch_words').select('id, word').order('id');
+    if (error) { watchChips.innerHTML = ''; watchErr.textContent = 'Watch words are not available just now.'; return false; }
+    watchChips.innerHTML = (data || []).map(w =>
+      '<span class="chip">' + esc(w.word) + '<button type="button" data-id="' + esc(w.id) + '" aria-label="Remove ' + esc(w.word) + '">&times;</button></span>').join('');
+    return (data || []).length > 0;
+  }
+
+  async function loadWatchMatches(hasWords) {
+    if (!hasWords) { watchResults.innerHTML = ''; document.getElementById('profile-title').style.display = 'none'; return; }
+    const { data, error } = await supabaseClient.rpc('my_watch_matches');
+    if (error) { watchResults.innerHTML = ''; return; }
+    let html = '<h3 class="sec-title">Messages with your words</h3>';
+    if (!data || data.length === 0) {
+      html += '<p class="empty-msg">Nothing yet. We will show new messages here as soon as someone posts a message with one of your words.</p>';
+    } else {
+      html += data.map(m => `
+        <a href="chat.html?post_id=${encodeURIComponent(m.post_id)}" class="match-card watch">
+          <div class="match-icon">&#128275;</div>
+          <div class="match-content">
+            <h4>Your word: &ldquo;${esc(m.matched)}&rdquo;</h4>
+            <p>&ldquo;${esc(String(m.content).substring(0, 110))}${String(m.content).length > 110 ? '...' : ''}&rdquo;</p>
+            <span class="match-time">${timeAgo(m.created_at)}</span>
+            ${m.has_secret ? '<span class="lock-tag">&#128272; Secret question to reply</span>' : ''}
+          </div>
+        </a>`).join('');
+    }
+    watchResults.innerHTML = html;
+    document.getElementById('profile-title').style.display = 'block';
+    try { await supabaseClient.rpc('watch_mark_seen'); const bd = window.parent && window.parent !== window ? window.parent.document.getElementById('maybe-badge') : null; if (bd) bd.style.display = 'none'; } catch (e) {}
+  }
+
+  async function refreshWatch() { loadWatchMatches(await loadWatchWords()); }
+
+  document.getElementById('watch-form').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const input = document.getElementById('watch-input');
+    const btn = document.getElementById('watch-add');
+    const word = input.value.trim();
+    watchErr.textContent = '';
+    if (!word) return;
+    btn.disabled = true;
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (!session) { window.location.replace('auth.html?mode=login&next=maybe.html'); return; }
+    const { error } = await supabaseClient.from('watch_words').insert([{ word: word, user_id: session.user.id }]);
+    btn.disabled = false;
+    if (error) {
+      const m = String(error.message);
+      if (m.includes('watch_too_short')) watchErr.textContent = 'Please use at least 2 letters.';
+      else if (m.includes('watch_limit')) watchErr.textContent = 'You can keep up to 10 words. Remove one to add another.';
+      else if (m.includes('watch_too_long')) watchErr.textContent = 'That is a bit long. Try a shorter word or phrase.';
+      else if (error.code === '23505' || m.includes('duplicate')) watchErr.textContent = 'You already have that word.';
+      else watchErr.textContent = 'Could not add that just now. Please try again.';
+      return;
+    }
+    input.value = '';
+    refreshWatch();
+  });
+
+  watchChips.addEventListener('click', async function (e) {
+    const b = e.target.closest('button[data-id]');
+    if (!b) return;
+    b.disabled = true;
+    await supabaseClient.from('watch_words').delete().eq('id', b.getAttribute('data-id'));
+    refreshWatch();
+  });
+
+  refreshWatch();
   loadSuggestedMessages();
 </script>
 <script src="idle-timeout.js"></script>

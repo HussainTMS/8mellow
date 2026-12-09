@@ -317,6 +317,8 @@
     if (existingThread) {
       currentThreadId = existingThread.id;
     } else {
+      // If the writer set a secret question, it must be answered before the first reply
+      await passSecretGate(currentPostId);
       const { data: postData } = await supabaseClient.from('posts').select('user_id').eq('id', currentPostId).single();
       const { data: newThread, error } = await supabaseClient.from('threads').insert([{
         post_id: currentPostId,
@@ -324,9 +326,64 @@
         replier_id: currentUser.id
       }]).select().single();
 
-      if (error) { alert('Error starting chat: ' + error.message); return; }
+      if (error) {
+        if (String(error.message).includes('secret_required')) { await passSecretGate(currentPostId); location.reload(); return; }
+        alert('Error starting chat: ' + error.message); return;
+      }
       currentThreadId = newThread.id;
     }
+  }
+
+  // Shows the writer's secret question. Resolves when answered correctly; "Not now" leaves the page.
+  async function passSecretGate(postId) {
+    let st = null;
+    try {
+      const r = await supabaseClient.rpc('secret_status', { p_post: String(postId) });
+      if (!r.error) st = r.data;
+    } catch (e) {}
+    if (!st || !st.has_secret || st.unlocked) return;
+
+    await new Promise(function (resolve) {
+      const wrap = document.createElement('div');
+      wrap.id = 'secret-gate';
+      wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true');
+      wrap.style.cssText = 'position:fixed;inset:0;background:rgba(26,16,51,.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:9999;';
+      wrap.innerHTML =
+        '<div style="background:#fff;border-radius:20px;max-width:400px;width:100%;padding:26px 24px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.25);font-family:Inter,sans-serif;">'
+        + '<div style="font-size:34px;margin-bottom:6px;">&#128272;</div>'
+        + '<h2 style="font-size:20px;color:#1A1033;margin:0 0 8px;font-weight:700;">One quick question</h2>'
+        + '<p style="font-size:14.5px;line-height:1.5;color:#4A4560;margin:0 0 14px;">The person who wrote this message asked something only the right person would know. Answer it to start a private chat.</p>'
+        + '<div id="sg-q" style="background:#F6F0FD;border-radius:12px;padding:12px 14px;font-weight:600;color:#3E2078;font-size:15.5px;margin-bottom:12px;"></div>'
+        + '<input id="sg-a" type="text" maxlength="60" autocomplete="off" placeholder="Your answer" style="width:100%;box-sizing:border-box;padding:12px 14px;border:1.5px solid #D9CCF0;border-radius:12px;font:inherit;font-size:16px;margin-bottom:8px;">'
+        + '<div id="sg-msg" role="alert" style="min-height:20px;font-size:13.5px;color:#B3261E;margin-bottom:8px;"></div>'
+        + '<button id="sg-go" type="button" style="display:block;width:100%;background:#5B32A5;color:#fff;border:none;font:inherit;font-weight:600;padding:13px;border-radius:999px;cursor:pointer;margin-bottom:8px;">Unlock chat</button>'
+        + '<button id="sg-back" type="button" style="background:none;border:none;color:#5B32A5;font:inherit;font-weight:600;padding:8px;cursor:pointer;">Not now</button>'
+        + '</div>';
+      document.body.appendChild(wrap);
+      const q = wrap.querySelector('#sg-q'), a = wrap.querySelector('#sg-a'), msg = wrap.querySelector('#sg-msg'), go = wrap.querySelector('#sg-go');
+      q.textContent = st.question;
+      if (st.tries_left <= 0) { msg.textContent = 'Too many tries for now. Please try again in 24 hours.'; go.disabled = true; go.style.opacity = '.5'; }
+      setTimeout(function () { a.focus(); }, 50);
+      wrap.querySelector('#sg-back').addEventListener('click', function () { window.location.href = 'dashboard.html'; });
+      async function submit() {
+        const val = a.value.trim();
+        if (!val) { msg.textContent = 'Type your answer first.'; return; }
+        go.disabled = true; msg.textContent = '';
+        const r = await supabaseClient.rpc('try_secret', { p_post: String(postId), p_answer: val });
+        go.disabled = false;
+        if (r.error) { msg.textContent = 'Something went wrong. Please try again.'; return; }
+        if (r.data && r.data.ok) { wrap.remove(); resolve(); return; }
+        if (r.data && r.data.locked) {
+          msg.textContent = 'Too many tries for now. Please try again in 24 hours.'; go.disabled = true; go.style.opacity = '.5';
+        } else {
+          const n = r.data ? r.data.tries_left : 0;
+          msg.textContent = 'That is not it. ' + n + (n === 1 ? ' try left.' : ' tries left.');
+          a.select();
+        }
+      }
+      go.addEventListener('click', submit);
+      a.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+    });
   }
 
   async function loadThreadData() {

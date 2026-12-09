@@ -161,6 +161,7 @@
   }
   .feed-card:hover{ transform:translateY(-3px); box-shadow:0 15px 40px rgba(91,50,165,0.08); }
   .msg-category{ display:inline-block; font-size:12px; font-weight:600; color:var(--purple); background:var(--light-purple); padding:6px 14px; border-radius:999px; margin-bottom:20px; letter-spacing:0.02em; }
+  .secret-chip{ display:inline-block; font-size:12px; font-weight:600; color:#7A5600; background:#FFF4D6; padding:6px 12px; border-radius:999px; margin:0 0 20px 8px; letter-spacing:0.02em; }
   .msg-text{ font-family:'Inter', sans-serif; font-size:18px; line-height:1.7; color:var(--ink); margin-bottom:28px; }
   .msg-footer{ display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-top:20px; }
   .msg-time{ font-size:13px; color:var(--muted); }
@@ -675,6 +676,7 @@ body.has-explainer .hero2 .btn-hero-ghost{ display:inline-flex !important; }
 .feed-card:hover{ transform:none; box-shadow:0 6px 18px rgba(91,50,165,.08); }
 .feed-card > div:first-child{ margin-bottom:6px !important; font-size:11px !important; }
 .msg-category{ font-size:10.5px; padding:3px 9px; margin-bottom:6px; }
+.secret-chip{ font-size:10.5px; padding:3px 9px; margin-bottom:6px; }
 .msg-text{ font-size:14px; line-height:1.45; margin-bottom:8px; }
 .msg-footer{ padding-top:8px; }
 .btn-reply{ padding:5px 12px; font-size:12px; border-width:1px; }
@@ -822,7 +824,7 @@ window.addEventListener('load', async function () {
   <!-- Search -->
   <div class="search-wrap">
     <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-    <input type="search" id="search-input" class="search-input" placeholder="Search by place, school, interest or word (e.g. Oxford, hiking)" autocomplete="off" aria-label="Search messages" oninput="onSearchInput()" onfocus="searchAllowed()">
+    <input type="search" id="search-input" class="search-input" placeholder="Search by place, school, initials or any word (e.g. Oxford, R. M.)" autocomplete="off" aria-label="Search messages" oninput="onSearchInput()" onfocus="searchAllowed()">
     <button type="button" class="search-clear" id="search-clear" onclick="clearSearch()" aria-label="Clear search">×</button>
   </div>
   <div class="search-gate" id="search-gate" role="status">🔒 Please <a href="auth.html?mode=login">log in</a> or <a href="auth.html?mode=signup">sign up</a> to search the wall.</div>
@@ -1004,13 +1006,26 @@ window.addEventListener('load', async function () {
     ).join(', ');
     return `<span style="margin-left: 8px;">${icon} ${inner}</span>`;
   }
+  // Text with punctuation removed and single spaces, padded so whole words can be matched: " r m from oxford "
+  function looseText(s) {
+    return ' ' + normText(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+  }
+  let searchPhrases = null;   // set for initials ("R. M.") or a quoted phrase ("our old cafe")
   function postMatches(post) {
     if (!searchTerms.length) return true;
     if (!post._hay) {
       const p = post.profile || {};
-      post._hay = normText([post.content, post.category, p.username, p.education, p.current_location, p.bio].join(' '));
+      const all = [post.content, post.category, p.username, p.education, p.current_location, p.bio].join(' ');
+      post._hay = normText(all);
+      post._hay2 = looseText(all);
     }
-    return searchTerms.every(term => post._hay.includes(term));
+    if (searchPhrases) return searchPhrases.some(ph => post._hay2.includes(ph));
+    return searchTerms.every(term => {
+      const core = term.replace(/[^\p{L}\p{N}]+/gu, '');
+      // one or two letters (like "r" or "rm") only match whole words, so they do not match every message
+      if (core.length > 0 && core.length <= 2) return post._hay2.includes(' ' + core + ' ');
+      return post._hay.includes(term);
+    });
   }
 
   // ----- search controls -----
@@ -1023,9 +1038,30 @@ window.addEventListener('load', async function () {
     searchQuery = document.getElementById('search-input').value.trim();
     const words = searchQuery.split(/\s+/).filter(Boolean);
     searchTerms = words.map(normText);
-    hlRegex = words.length
-      ? new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi')
-      : null;
+    searchPhrases = null;
+    hlRegex = null;
+    const esc2 = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let parts = looseText(searchQuery).trim().split(' ').filter(Boolean);   // letters and numbers only
+    // "RM" typed as one word is treated like the initials "R. M." as well
+    if (parts.length === 1 && /^\p{L}{2}$/u.test(parts[0]) && !/^["“]/.test(searchQuery)) parts = parts[0].split('');
+    const quoted = /^["“].+["”]$/.test(searchQuery);
+    const initials = parts.length >= 2 && parts.every(p => p.length <= 2);   // e.g. "R. M." or "R.M."
+    if (words.length && (quoted || initials)) {
+      // the whole query is one phrase; punctuation and spacing do not matter
+      searchPhrases = [' ' + parts.join(' ') + ' '];
+      if (initials) searchPhrases.push(' ' + parts.join('') + ' ');
+      const sep = '[^\\p{L}\\p{N}]{1,3}';
+      const body = '(?:' + parts.map(esc2).join(sep) + (initials ? '|' + parts.map(esc2).join('') : '') + ')\\.?';
+      try { hlRegex = new RegExp('((?<![\\p{L}\\p{N}])' + body + '(?![\\p{L}\\p{N}]))', 'giu'); }
+      catch (e) { hlRegex = new RegExp('(' + body.split(sep).join('[^A-Za-z0-9]{1,3}') + ')', 'gi'); }
+    } else if (words.length) {
+      const bits = words.map(w => {
+        const core = w.replace(/[^\p{L}\p{N}]+/gu, '');
+        return (core.length > 0 && core.length <= 2) ? '(?<![\\p{L}\\p{N}])' + esc2(core) + '(?![\\p{L}\\p{N}])' : esc2(w);
+      });
+      try { hlRegex = new RegExp('(' + bits.join('|') + ')', 'giu'); }
+      catch (e) { hlRegex = new RegExp('(' + words.map(esc2).join('|') + ')', 'gi'); }
+    }
     visibleCount = 20;
     document.getElementById('search-clear').style.display = words.length ? 'block' : 'none';
     renderPosts();
@@ -1150,6 +1186,14 @@ window.addEventListener('load', async function () {
       post.liked = myLikes.has(String(post.id));
     });
 
+    // Which messages have a secret question? (only the question is public, never the answer)
+    try {
+      const { data: sq } = await supabaseClient.rpc('post_secret_questions', { ids: ids });
+      const sqMap = {};
+      (sq || []).forEach(r => { sqMap[String(r.post_id)] = r.question; });
+      posts.forEach(post => { post.secretQ = sqMap[String(post.id)] || null; });
+    } catch (e) { /* optional */ }
+
     allPosts = posts; 
     renderPosts();    
   }
@@ -1248,7 +1292,7 @@ window.addEventListener('load', async function () {
           ${bio}
         </div>
 
-        <span class="msg-category">${hl(post.category)}</span>
+        <span class="msg-category">${hl(post.category)}</span>${post.secretQ ? '<span class="secret-chip" title="The writer set a secret question. Only someone who knows the answer can start a private chat.">🔐 Secret question</span>' : ''}
         <p class="msg-text">${hl(post.content)}</p>
         <div class="msg-footer">
           <div class="msg-meta">
