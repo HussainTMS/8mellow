@@ -932,6 +932,23 @@ window.addEventListener('load', async function () {
   const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd3aXJlbmt6amVsbmR6dHBnamZrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0OTk3MjMsImV4cCI6MjExMDA3NTcyM30.ijyo2hp4TWgh_QW0wft4FHZwfxk4XQgAANYZgBOUds4'; // <-- MAKE SURE KEY IS HERE
   const supabaseClient = supabase.createClient(supabaseUrl, supabaseKey);
 
+  // Anonymous visit counter: no IP address, no name, no email. Random ID only, so the same browser is not counted twice.
+  (function () {
+    try {
+      if (/bot|crawl|spider|headless|preview/i.test(navigator.userAgent)) return;
+      if (location.hostname !== '8mellow.com' && location.hostname !== 'www.8mellow.com') return;
+      if (sessionStorage.getItem('v_logged')) return;
+      var id = localStorage.getItem('v_id');
+      if (!id) { id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()).slice(2) + String(Date.now()); localStorage.setItem('v_id', id); }
+      var q = new URLSearchParams(location.search);
+      var src = q.get('src') || q.get('utm_source') || q.get('ref') || '';
+      if (!src && document.referrer) { try { src = new URL(document.referrer).hostname.replace(/^www\./, ''); } catch (e) {} }
+      if (src === '8mellow.com') src = '';
+      sessionStorage.setItem('v_logged', '1');
+      supabaseClient.rpc('log_visit', { p_page: 'home', p_visitor: id, p_source: src }).then(function () {}, function () {});
+    } catch (e) {}
+  })();
+
   function timeAgo(dateString) {
     const date = new Date(dateString);
     const now = new Date();

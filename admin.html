@@ -55,6 +55,10 @@
     <div class="badge">ADMIN ONLY</div>
   </div>
   
+  <h2 class="section" style="margin-top:8px">Visitors</h2>
+  <p class="report-meta" style="margin-bottom:16px">Home page visits and sign-ups. Anonymous: no IP addresses are stored.</p>
+  <div id="visit-stats"><p>Loading…</p></div>
+
   <h1>Reported Conversations</h1>
   <div id="reports-list">
     <p>Loading reports...</p>
@@ -81,6 +85,28 @@
   // CHANGE THIS TO YOUR EMAIL ADDRESS
   const ADMIN_EMAIL = 'info@otkltd.ca'; 
 
+  async function loadVisitStats() {
+    const box = document.getElementById('visit-stats');
+    const { data, error } = await supabaseClient.rpc('visit_stats');
+    if (error || !data) { box.innerHTML = '<p class="report-meta">Visitor counter not set up yet. Run visit-counter.sql in Supabase.</p>'; return; }
+    const card = (n, label) => '<div style="flex:1 1 130px;background:#fff;border:1px solid #E4DDF2;border-radius:14px;padding:14px;text-align:center"><div style="font-family:Outfit,sans-serif;font-size:28px;color:#5B32A5;font-weight:700">' + esc(n) + '</div><div class="report-meta">' + esc(label) + '</div></div>';
+    let html = '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px">'
+      + card(data.visits_today, 'visits today') + card(data.visits_7d, 'visits, 7 days') + card(data.visits_all, 'visits, all time')
+      + card(data.people_all, 'different people') + card(data.signups_7d, 'sign-ups, 7 days') + card(data.signups_all, 'sign-ups, total') + '</div>';
+    const days = data.by_day || [];
+    if (days.length) {
+      const max = Math.max.apply(null, days.map(d => d.visits)) || 1;
+      html += '<div class="report-meta" style="margin:10px 0 6px">Last 14 days (visits / people)</div>';
+      days.forEach(d => { html += '<div style="display:flex;align-items:center;gap:8px;margin:3px 0;font-size:13px"><span style="width:86px">' + esc(d.day) + '</span><span style="height:10px;border-radius:5px;background:#5B32A5;width:' + Math.max(4, Math.round(d.visits / max * 120)) + 'px"></span><span style="white-space:nowrap">' + esc(d.visits) + ' / ' + esc(d.people) + '</span></div>'; });
+    }
+    const src = data.by_source || [];
+    if (src.length) {
+      html += '<div class="report-meta" style="margin:14px 0 6px">Where visitors came from (30 days)</div>';
+      src.forEach(s => { html += '<div style="font-size:13px;margin:2px 0">' + esc(s.source) + ' — ' + esc(s.visits) + '</div>'; });
+    }
+    box.innerHTML = html;
+  }
+
   async function loadReports() {
     const { data: { user } } = await supabaseClient.auth.getUser();
     
@@ -100,6 +126,7 @@
       .order('created_at', { ascending: false });
 
     loadFlagged();
+    loadVisitStats();
 
     if (error || reports.length === 0) {
       container.innerHTML = '<div class="empty-state">No pending reports. The community is safe!</div>';
