@@ -1,0 +1,220 @@
+/* 8mellow "release ritual" - plain canvas, no libraries (about 8 KB).
+   Usage:  await window.playRelease();   // resolves when the person is done
+   Call it AFTER the message has been saved. It never touches the database. */
+(function () {
+  'use strict';
+  var reduce = false;
+  try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+
+  function rng(seed) { return function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
+
+  window.playRelease = function () {
+    return new Promise(function (resolve) {
+      var W = 0, H = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var wrap = document.createElement('div');
+      wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true');
+      wrap.setAttribute('aria-label', 'Release your message');
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;background:radial-gradient(120% 90% at 50% 100%,#3b2268 0%,#1d1040 55%,#0e0826 100%);touch-action:none;overflow:hidden;font-family:Inter,system-ui,sans-serif;opacity:0;transition:opacity .5s;-webkit-user-select:none;user-select:none';
+      var cv = document.createElement('canvas');
+      cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
+      var live = document.createElement('div');
+      live.setAttribute('aria-live', 'polite');
+      live.style.cssText = 'position:absolute;left:0;right:0;top:11%;text-align:center;color:#fff;padding:0 24px;pointer-events:none';
+      var btnRow = document.createElement('div');
+      btnRow.style.cssText = 'position:absolute;left:0;right:0;bottom:7%;display:flex;flex-direction:column;align-items:center;gap:10px';
+      function mkBtn(label, primary) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+        b.style.cssText = primary
+          ? 'background:linear-gradient(135deg,#ffd978,#f6b94d);color:#2a1658;border:0;border-radius:999px;padding:13px 30px;font:700 16px Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 28px rgba(246,185,77,.35)'
+          : 'background:none;color:rgba(255,255,255,.7);border:0;font:500 14px Inter,system-ui,sans-serif;cursor:pointer;padding:8px;text-decoration:underline';
+        return b;
+      }
+      var releaseBtn = mkBtn('Release it', true), skipBtn = mkBtn('Skip', false);
+      btnRow.appendChild(releaseBtn); btnRow.appendChild(skipBtn);
+      wrap.appendChild(cv); wrap.appendChild(live); wrap.appendChild(btnRow);
+      document.body.appendChild(wrap);
+      requestAnimationFrame(function () { wrap.style.opacity = '1'; });
+      var ctx = cv.getContext('2d');
+
+      function setText(h, sub) {
+        live.innerHTML = '<div style="font-size:clamp(22px,6vw,30px);font-weight:800;letter-spacing:-.3px;margin-bottom:8px">' + h + '</div>'
+          + (sub ? '<div style="font-size:clamp(14px,3.8vw,17px);opacity:.78">' + sub + '</div>' : '');
+      }
+
+      function resize() {
+        W = window.innerWidth; H = window.innerHeight;
+        cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        buildStars();
+      }
+
+      // ---- constellation (decorative only; no real post data) ----
+      var stars = [], R = rng(8128);
+      function buildStars() {
+        stars = [];
+        var n = Math.round(Math.min(46, Math.max(24, W * H / 16000)));
+        for (var i = 0; i < n; i++) {
+          stars.push({ x: R() * W, y: R() * H * 0.62, r: .7 + R() * 1.5, ph: R() * 6.28, sp: .6 + R() * 1.4, born: 0 });
+        }
+      }
+      var newStar = null;
+
+      // ---- state ----
+      var state = 'wait';          // wait -> drag -> fly -> burst -> done
+      var plane = { x: 0, y: 0, rot: -0.35, s: 1, a: 1 };
+      var home = { x: 0, y: 0 };
+      var drag = null, vel = { x: 0, y: 0 }, lastP = null;
+      var parts = [], trail = [];
+      var t0 = performance.now(), tState = t0, finished = false;
+      var fly = null;
+
+      function placeHome() { home.x = W / 2; home.y = H * 0.62; if (state === 'wait') { plane.x = home.x; plane.y = home.y; } }
+      resize(); placeHome();
+      window.addEventListener('resize', onResize);
+      function onResize() { resize(); placeHome(); }
+
+      function drawPlane(p, glow) {
+        var sc = Math.min(W, H) * 0.0021 * p.s;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(sc, sc); ctx.globalAlpha = p.a;
+        if (glow) {
+          var g = ctx.createRadialGradient(0, 0, 10, 0, 0, 150);
+          g.addColorStop(0, 'rgba(255,217,120,.42)'); g.addColorStop(.5, 'rgba(120,235,200,.14)'); g.addColorStop(1, 'rgba(255,217,120,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 150, 0, 6.2832); ctx.fill();
+        }
+        // paper plane: nose to the right
+        ctx.lineJoin = 'round';
+        function poly(pts, fill) { ctx.beginPath(); ctx.moveTo(pts[0], pts[1]); for (var i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+        poly([-70, -34, 82, 0, -34, 4], '#fffaf0');          // upper wing
+        poly([-34, 4, 82, 0, -70, 34], '#e9dcff');           // lower wing
+        poly([-34, 4, 82, 0, -22, 30], '#cdb8f5');           // belly fold
+        poly([-70, -34, -34, 4, -48, 0], '#f3ead7');         // tail fold
+        ctx.strokeStyle = 'rgba(91,50,165,.35)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-34, 4); ctx.lineTo(82, 0); ctx.stroke();
+        ctx.restore(); ctx.globalAlpha = 1;
+      }
+
+      function spawnBurst(x, y, n) {
+        for (var i = 0; i < n; i++) {
+          var a = Math.random() * 6.2832, sp = 25 + Math.random() * 140;
+          parts.push({ x: x + (Math.random() - .5) * 30, y: y + (Math.random() - .5) * 20, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 30,
+            life: 0, max: 1.4 + Math.random() * 1.4, r: 1 + Math.random() * 2.6, c: Math.random() < .5 ? [120, 235, 200] : [255, 217, 120] });
+        }
+      }
+
+      var last = performance.now();
+      function frame(now) {
+        if (finished) return;
+        var dt = Math.min(.05, (now - last) / 1000); last = now; var t = (now - t0) / 1000;
+        ctx.clearRect(0, 0, W, H);
+
+        // stars + lines
+        var i, j, s;
+        for (i = 0; i < stars.length; i++) {
+          s = stars[i]; var tw = .55 + .45 * Math.sin(t * s.sp + s.ph);
+          ctx.fillStyle = 'rgba(255,246,220,' + (.35 + .5 * tw) + ')';
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.2832); ctx.fill();
+        }
+        ctx.lineWidth = 1;
+        for (i = 0; i < stars.length; i++) for (j = i + 1; j < stars.length; j++) {
+          var dx = stars[i].x - stars[j].x, dy = stars[i].y - stars[j].y, d = Math.sqrt(dx * dx + dy * dy);
+          if (d < Math.min(W, H) * .17) { ctx.strokeStyle = 'rgba(160,230,255,' + (.12 * (1 - d / (Math.min(W, H) * .17))) + ')'; ctx.beginPath(); ctx.moveTo(stars[i].x, stars[i].y); ctx.lineTo(stars[j].x, stars[j].y); ctx.stroke(); }
+        }
+        // the new star
+        if (newStar) {
+          var age = (now - newStar.born) / 1000, k = Math.min(1, age / 1.2), pulse = 1 + .18 * Math.sin(age * 3);
+          ctx.strokeStyle = 'rgba(255,217,120,' + (.5 * k) + ')'; ctx.lineWidth = 1.4;
+          newStar.links.forEach(function (o) { ctx.beginPath(); ctx.moveTo(newStar.x, newStar.y); ctx.lineTo(newStar.x + (o.x - newStar.x) * k, newStar.y + (o.y - newStar.y) * k); ctx.stroke(); });
+          var gg = ctx.createRadialGradient(newStar.x, newStar.y, 0, newStar.x, newStar.y, 46 * pulse * k);
+          gg.addColorStop(0, 'rgba(255,230,160,.95)'); gg.addColorStop(.35, 'rgba(255,217,120,.35)'); gg.addColorStop(1, 'rgba(255,217,120,0)');
+          ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(newStar.x, newStar.y, 46 * pulse * k, 0, 6.2832); ctx.fill();
+          ctx.fillStyle = '#fffbe9'; ctx.beginPath(); ctx.arc(newStar.x, newStar.y, 3.4 * k, 0, 6.2832); ctx.fill();
+        }
+
+        // plane logic
+        if (state === 'wait') {
+          plane.x = home.x; plane.y = home.y + Math.sin(t * 1.8) * 7; plane.rot = -0.3 + Math.sin(t * 1.3) * .04;
+        } else if (state === 'fly') {
+          var p = Math.min(1, (now - fly.t0) / fly.dur), e = 1 - Math.pow(1 - p, 3);
+          var bx = fly.x0 + (fly.x1 - fly.x0) * e, by = fly.y0 + (fly.y1 - fly.y0) * e - Math.sin(p * Math.PI) * H * .05;
+          plane.rot = Math.atan2(by - plane.y, bx - plane.x) || plane.rot; plane.x = bx; plane.y = by;
+          plane.s = 1 - .72 * e; plane.a = 1 - Math.max(0, (p - .8) / .2);
+          trail.push({ x: plane.x, y: plane.y, l: 0 });
+          if (p >= 1) { state = 'burst'; tState = now; spawnBurst(fly.x1, fly.y1, 150);
+            var near = stars.map(function (o) { return { o: o, d: Math.hypot(o.x - fly.x1, o.y - fly.y1) }; }).sort(function (a, b) { return a.d - b.d; }).slice(0, 3).map(function (z) { return z.o; });
+            newStar = { x: fly.x1, y: fly.y1, born: now, links: near };
+            setText('It&rsquo;s out there now.', 'Someone, somewhere, might be looking for exactly this.');
+            btnRow.innerHTML = ''; btnRow.style.visibility = 'visible'; var cont = mkBtn('Continue', true); btnRow.appendChild(cont); cont.addEventListener('click', end); try { cont.focus(); } catch (e2) {}
+            setTimeout(function () { if (!finished) end(); }, 7000);
+          }
+        }
+        // trail
+        for (i = trail.length - 1; i >= 0; i--) { var tr = trail[i]; tr.l += dt; if (tr.l > .7) { trail.splice(i, 1); continue; }
+          var al = (1 - tr.l / .7); ctx.fillStyle = 'rgba(255,217,120,' + (.5 * al) + ')'; ctx.beginPath(); ctx.arc(tr.x, tr.y, 3.2 * al + .5, 0, 6.2832); ctx.fill(); }
+        if (state === 'wait' || state === 'drag' || state === 'fly') drawPlane(plane, true);
+
+        // particles
+        for (i = parts.length - 1; i >= 0; i--) { var q = parts[i]; q.life += dt; if (q.life > q.max) { parts.splice(i, 1); continue; }
+          q.vx *= (1 - .9 * dt); q.vy = q.vy * (1 - .9 * dt) - 14 * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+          var a = 1 - q.life / q.max; ctx.fillStyle = 'rgba(' + q.c[0] + ',' + q.c[1] + ',' + q.c[2] + ',' + (.9 * a) + ')';
+          ctx.beginPath(); ctx.arc(q.x, q.y, q.r * (.6 + .4 * a), 0, 6.2832); ctx.fill(); }
+
+        requestAnimationFrame(frame);
+      }
+
+      function launch(fromX, fromY) {
+        if (state !== 'wait' && state !== 'drag') return;
+        state = 'fly'; btnRow.style.visibility = 'hidden'; setText('', '');
+        var tx = W * (.3 + Math.random() * .4), ty = H * (.30 + Math.random() * .16);
+        fly = { t0: performance.now(), dur: 1500, x0: fromX, y0: fromY, x1: tx, y1: ty };
+      }
+
+      function end() {
+        if (finished) return; finished = true;
+        window.removeEventListener('resize', onResize);
+        wrap.style.opacity = '0';
+        setTimeout(function () { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); resolve(); }, 450);
+      }
+
+      // ---- reduced motion: quiet version ----
+      if (reduce) {
+        cv.style.display = 'none'; btnRow.innerHTML = '';
+        setText('Your message is out there.', 'Someone, somewhere, might be looking for exactly this.');
+        live.style.top = '38%';
+        var c2 = mkBtn('Continue', true); btnRow.appendChild(c2); c2.addEventListener('click', end);
+        setTimeout(end, 3500); return;
+      }
+
+      setText('Your message is ready.', 'Drag it up into the sky &mdash; or just tap Release.');
+
+      // ---- input ----
+      function pos(ev) { var r = cv.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
+      cv.addEventListener('pointerdown', function (ev) {
+        if (state !== 'wait') return; var p = pos(ev);
+        if (Math.hypot(p.x - plane.x, p.y - plane.y) > Math.min(W, H) * .28) return;
+        state = 'drag'; drag = { dx: plane.x - p.x, dy: plane.y - p.y }; lastP = { x: p.x, y: p.y, t: performance.now() };
+        try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
+        setText('Now let go.', '');
+      });
+      cv.addEventListener('pointermove', function (ev) {
+        if (state !== 'drag') return; var p = pos(ev), now = performance.now();
+        plane.x = p.x + drag.dx; plane.y = p.y + drag.dy;
+        var dtm = Math.max(1, now - lastP.t); vel.x = (p.x - lastP.x) / dtm * 1000; vel.y = (p.y - lastP.y) / dtm * 1000;
+        lastP = { x: p.x, y: p.y, t: now }; plane.rot = -0.3 + Math.max(-.5, Math.min(.5, vel.x / 3000));
+        if (Math.random() < .5) trail.push({ x: plane.x, y: plane.y, l: .2 });
+      });
+      function up() {
+        if (state !== 'drag') return;
+        var risen = home.y - plane.y, flick = vel.y < -500;
+        if (risen > H * .12 || flick) launch(plane.x, plane.y);
+        else { state = 'wait'; setText('Your message is ready.', 'Drag it up into the sky &mdash; or just tap Release.'); }
+      }
+      cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      releaseBtn.addEventListener('click', function () { launch(plane.x, plane.y); });
+      skipBtn.addEventListener('click', end);
+      wrap.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') end(); });
+      try { releaseBtn.focus(); } catch (e) {}
+
+      requestAnimationFrame(frame);
+    });
+  };
+})();

@@ -502,15 +502,19 @@
     }
 
     clearDraft();
+    let secretWarn = '';
     if (secretQ && secretA && data && data[0]) {
       const { error: sErr } = await supabaseClient.rpc('set_post_secret', { p_post: String(data[0].id), p_question: secretQ, p_answer: secretA });
       if (sErr) {
         let why = 'The secret question could not be saved.';
         if (String(sErr.message).includes('contact_details')) why = 'The secret question looked like it contained contact details, so it was not saved.';
         else if (String(sErr.message).includes('answer_too_short')) why = 'The secret answer was too short, so it was not saved.';
-        alert('Your message was posted. ' + why + ' Anyone can reply to it for now.');
+        secretWarn = 'Your message was posted. ' + why + ' Anyone can reply to it for now.';
       }
     }
+    // The message is saved. Now the release ritual replaces the old alert.
+    try { if (window.playRelease) await window.playRelease(); } catch (e) {}
+    if (secretWarn) alert(secretWarn);
     const wasFlagged = data && data[0] && data[0].flagged;
     if (wasFlagged) {
       // Posted, but it may be a heavy message: offer support gently
@@ -527,7 +531,6 @@
           if (!hasInfo) { localStorage.setItem(nudgeKey, '1'); showFindNudge(); return; }
         }
       } catch (e) {}
-      alert('Success! Your message was saved.');
       window.location.href = 'dashboard.html';
     }
   });
@@ -943,6 +946,7 @@
 })();
 
 </script>
+<script src="release.js"></script>
 <script src="idle-timeout.js"></script>
 </body>
 </html>
