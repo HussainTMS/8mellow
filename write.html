@@ -513,7 +513,7 @@
       }
     }
     // The message is saved. Now the release ritual replaces the old alert.
-    try { if (window.playRelease) await window.playRelease(); } catch (e) {}
+    if (window.playRelease) { try { await window.playRelease(); } catch (e) { console.warn('release ritual error', e); } } else { console.warn('release.js did not load - upload release.js next to write.html'); }
     if (secretWarn) alert(secretWarn);
     const wasFlagged = data && data[0] && data[0].flagged;
     if (wasFlagged) {
@@ -946,7 +946,7 @@
 })();
 
 </script>
-<script src="release.js"></script>
+<script src="release.js?v=2"></script>
 <script src="idle-timeout.js"></script>
 </body>
 </html>
